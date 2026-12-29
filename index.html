@@ -356,10 +356,37 @@ $('dias').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!
   if(b.dataset.a==='volta')muda(id,{st:'fila',f:null},`Pedido ${o.n} voltou para a fila`);else muda(id,{st:'cancelado',f:Date.now()},`Pedido ${o.n} cancelado`)});
 function trocaMes(p){const d=new Date(+mes.slice(0,4),+mes.slice(5)-1+p,1);mes=d.getFullYear()+'-'+z(d.getMonth()+1);desenhaCaixa()}
 $('m-ant').onclick=()=>trocaMes(-1);$('m-prox').onclick=()=>trocaMes(1);
+// Monta um .xlsx (um zip de arquivos XML) sem biblioteca externa, para funcionar sem internet.
+const crc=b=>{let c=~0;for(const x of b){c^=x;for(let k=8;k--;)c=c>>>1^(c&1?0xEDB88320:0)}return ~c>>>0};
+function zip(arqs){
+  const te=new TextEncoder(),partes=[],dir=[];let pos=0;
+  const cab=(sig,campos)=>{const b=new DataView(new ArrayBuffer(4+campos.reduce((s,c)=>s+c[0],0)));b.setUint32(0,sig,true);let o=4;for(const [n,v] of campos){n===2?b.setUint16(o,v,true):b.setUint32(o,v,true);o+=n}return new Uint8Array(b.buffer)};
+  for(const [nome,txt] of arqs){
+    const n=te.encode(nome),d=te.encode(txt),com=[[2,20],[2,0x800],[2,0],[2,0],[2,33],[4,crc(d)],[4,d.length],[4,d.length],[2,n.length],[2,0]];
+    const h=cab(0x04034b50,com);partes.push(h,n,d);
+    dir.push(cab(0x02014b50,[[2,20],...com,[2,0],[2,0],[2,0],[4,0],[4,pos]]),n);pos+=h.length+n.length+d.length;
+  }
+  const t=dir.reduce((s,x)=>s+x.length,0);
+  return new Blob([...partes,...dir,cab(0x06054b50,[[2,0],[2,0],[2,arqs.length],[2,arqs.length],[4,t],[4,pos],[2,0]])]);
+}
+function planilha(linhasP){
+  const X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',M='http://schemas.openxmlformats.org/spreadsheetml/2006/main',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships',P='http://schemas.openxmlformats.org/package/2006/relationships',C='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  const tx=v=>esc(String(v??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g,''));
+  const cel=(v,s,c,l)=>{const r=String.fromCharCode(65+c)+l;return typeof v==='number'?`<c r="${r}" s="${s}"><v>${v}</v></c>`:`<c r="${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${tx(v)}</t></is></c>`};
+  const tit=['Data','Pedido','Anotado','Encerrado','Cliente','Itens','Observação','Entrega','Situação','Total'],est=[1,0,0,0,0,0,0,0,0,2],larg=[12,8,10,11,22,48,28,9,12,13];
+  const n=linhasP.length+1;
+  const sh=`${X}<worksheet xmlns="${M}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${larg.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData><row r="1">${tit.map((v,c)=>cel(v,3,c,1)).join('')}</row>${linhasP.map((l,i)=>`<row r="${i+2}">${l.map((v,c)=>cel(v,est[c],c,i+2)).join('')}</row>`).join('')}</sheetData><autoFilter ref="A1:J${n}"/></worksheet>`;
+  return zip([
+    ['[Content_Types].xml',`${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${C}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${C}worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${C}styles+xml"/></Types>`],
+    ['_rels/.rels',`${X}<Relationships xmlns="${P}"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml',`${X}<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="Pedidos" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels',`${X}<Relationships xmlns="${P}"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml',`${X}<styleSheet xmlns="${M}"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="&quot;R$&quot;\\ #,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`],
+    ['xl/worksheets/sheet1.xml',sh]]);
+}
 $('csv').onclick=()=>{
-  const c=s=>{s=String(s??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
-  const ls=[...dias.keys()].filter(d=>d.startsWith(mes)).sort().flatMap(d=>Object.values(dias.get(d)).sort((a,b)=>a.n-b.n)).map(o=>[c(o.dia.split('-').reverse().join('/')),o.n,hm(o.c),o.f?hm(o.f):'',c(o.cliente),c(o.itens.map(i=>i.q+'x '+i.n).join(', ')),c(o.obs),o.entrega?'sim':'não',o.st,Number(o.total).toFixed(2).replace('.',',')].join(';'));
-  baixa('pedidos-'+mes+'.csv','\ufeffData;Pedido;Anotado;Encerrado;Cliente;Itens;Observação;Entrega;Situação;Total\r\n'+ls.join('\r\n'),'text/csv');
+  const ls=[...dias.keys()].filter(d=>d.startsWith(mes)).sort().flatMap(d=>Object.values(dias.get(d)).sort((a,b)=>a.n-b.n)).map(o=>[Date.UTC(+o.dia.slice(0,4),+o.dia.slice(5,7)-1,+o.dia.slice(8))/864e5+25569,o.n,hm(o.c),o.f?hm(o.f):'',o.cliente,o.itens.map(i=>i.q+'x '+i.n).join(', '),o.obs,o.entrega?'sim':'não',o.st==='fila'?'na fila':o.st,o.total]);
+  baixa('pedidos-'+mes+'.xlsx',planilha(ls),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 };
 
 // ===== Telas =====
